@@ -16,10 +16,12 @@ const props = defineProps({
   niveau: { type: Object, default: null },
   metrique: { type: String, default: 'taille' },
   choisi: { type: String, default: '' }, // cle du bloc selectionne
+  choisis: { type: Array, default: () => [] }, // cles des blocs de la selection multiple (Maj+clic)
   parRang: { type: Boolean, default: false }, // sous-niveau : teintes selon le rang (voir couleurs.js)
 });
 // survol : mise en evidence legere ; choisir (clic) : selection, le panneau
-// de detail s'y fixe ; entrer (double-clic) : zoom dans le bloc.
+// de detail s'y fixe (Maj+clic ou Cmd+clic : ajoute ou retire le bloc de la
+// selection multiple) ; entrer (double-clic) : zoom dans le bloc.
 const emit = defineEmits(['survol', 'choisir', 'entrer', 'taille']);
 
 const boite = ref(null);
@@ -81,7 +83,7 @@ function dessiner() {
     const fond = b.fond;
     ctx.fillStyle = fond;
     ctx.fill();
-    const choisi = b.noeud.cle === props.choisi;
+    const choisi = b.noeud.cle === props.choisi || props.choisis.includes(b.noeud.cle);
     if (choisi || i === survole.value) {
       ctx.save();
       ctx.beginPath();
@@ -139,7 +141,10 @@ function quitter() {
 
 function cliquer(ev) {
   const i = blocSous(ev);
-  emit('choisir', i >= 0 ? blocs[i].noeud : null);
+  const ajouter = ev.shiftKey || ev.metaKey;
+  // Maj+clic hors des blocs : la selection multiple reste.
+  if (i < 0 && ajouter) return;
+  emit('choisir', i >= 0 ? blocs[i].noeud : null, ajouter);
 }
 
 function doubleCliquer(ev) {
@@ -174,12 +179,12 @@ onUnmounted(() => {
 });
 
 watch(() => [props.niveau, props.metrique], () => { survole.value = -1; rafraichir(); });
-watch(() => props.choisi, dessiner);
+watch(() => [props.choisi, props.choisis], dessiner);
 </script>
 
 <template>
   <div ref="boite" class="boite">
-    <canvas ref="toile" aria-hidden="true" :style="{ cursor: curseur }" @mousemove="bouger" @mouseleave="quitter" @click="cliquer" @dblclick="doubleCliquer" />
+    <canvas ref="toile" aria-hidden="true" :style="{ cursor: curseur }" @mousemove="bouger" @mouseleave="quitter" @mousedown="($event.shiftKey || $event.metaKey) && $event.preventDefault()" @click="cliquer" @dblclick="doubleCliquer" />
     <div v-if="bulle" class="bulle" aria-hidden="true"
       :style="{ left: bulle.x + 'px', top: bulle.y + 'px', transform: 'translate(' + (bulle.gauche ? 'calc(-100% - 12px)' : '12px') + ',' + (bulle.haut ? 'calc(-100% - 12px)' : '12px') + ')' }">
       <span class="bulle-nom">{{ libelleValeur(niveau.axe, bulle.noeud) }}</span>
@@ -187,7 +192,7 @@ watch(() => props.choisi, dessiner);
     </div>
     <ul class="sr-only" :aria-label="t('carte.blocs')">
       <li v-for="n in noeuds" :key="n.cle">
-        <button type="button" :aria-pressed="n.cle === choisi" @click="emit('choisir', n)" @keydown.enter.prevent="emit('entrer', n)">
+        <button type="button" :aria-pressed="n.cle === choisi || choisis.includes(n.cle)" @click="emit('choisir', n, $event.shiftKey || $event.metaKey)" @keydown.enter.prevent="emit('entrer', n)">
           {{ libelleValeur(niveau.axe, n) }}, {{ fmtTaille(n.taille) }}, {{ t('carte.nbMessages', { n: fmtNombre(n.nombre) }) }}
         </button>
       </li>
