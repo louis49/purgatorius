@@ -15,7 +15,7 @@ const props = defineProps({
   part: { type: Number, default: 0 }, // part du total du niveau parent (0 : non affichee)
   adresse: { type: String, default: '' },
   envoyable: { type: Boolean, default: false }, // envoi au Purgatoire possible (bloc ou message choisi, ou niveau hors racine)
-  nbBlocs: { type: Number, default: 0 }, // blocs de la selection multiple (au-dela d'un : le bouton les envoie tous)
+  cumul: { type: Object, default: null }, // selection multiple { blocs, nombre, taille } : le bouton les envoie tous
   teinte: { type: String, default: '' }, // couleur du bloc decrit (graphiques seulement ; textes et boutons gardent l'accent)
 });
 const emit = defineEmits(['envoyer']);
@@ -114,9 +114,12 @@ function ouvrirDansGmail() {
           <li v-for="p in piecesTete" :key="p.cle"><span>{{ t('pj.' + p.cle) }}</span><span class="mono sec">{{ fmtTaille(p.taille) }}</span></li>
         </ol>
       </section>
-      <button v-if="envoyable" type="button" class="btn btn-principal envoyer" @click="emit('envoyer')">
-        <IconePurgatoire />{{ nbBlocs > 1 ? t('purgatoire.envoyerBlocs', { n: fmtNombre(nbBlocs) }) : t('purgatoire.envoyer') }}
-      </button>
+      <div v-if="envoyable" class="envoi">
+        <p v-if="cumul" class="aide">{{ t('purgatoire.selection', { n: fmtNombre(cumul.blocs), nombre: fmtNombre(cumul.nombre), taille: fmtTaille(cumul.taille) }) }}</p>
+        <button type="button" class="btn btn-principal envoyer" @click="emit('envoyer')">
+          <IconePurgatoire />{{ cumul ? t('purgatoire.envoyerBlocs', { n: fmtNombre(cumul.blocs) }) : t('purgatoire.envoyer') }}
+        </button>
+      </div>
     </template>
   </aside>
 </template>
@@ -153,5 +156,7 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .pj1 { background: #a1a1aa; }
 .pj2 { background: #d4d4d8; }
 @media (prefers-color-scheme: dark) { .pj1 { background: #5a5a5f; } .pj2 { background: #404044; } }
-.envoyer { margin-top: auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; }
+.envoi { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.envoi .aide { margin: 0; }
+.envoyer { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; }
 </style>

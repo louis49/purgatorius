@@ -11,6 +11,7 @@ import { libelleValeur, valeurMetrique } from '../axes.js';
 import { fmtNombre, fmtTaille } from '../format.js';
 import { langue } from '../i18n.js';
 import { t } from '../i18n.js';
+import { ajout, nomCommande } from '../clavier.js';
 
 const props = defineProps({
   niveau: { type: Object, default: null },
@@ -20,8 +21,9 @@ const props = defineProps({
   parRang: { type: Boolean, default: false }, // sous-niveau : teintes selon le rang (voir couleurs.js)
 });
 // survol : mise en evidence legere ; choisir (clic) : selection, le panneau
-// de detail s'y fixe (Maj+clic ou Cmd+clic : ajoute ou retire le bloc de la
-// selection multiple) ; entrer (double-clic) : zoom dans le bloc.
+// de detail s'y fixe (Maj+clic ou Cmd+clic, Ctrl+clic hors Mac : ajoute ou
+// retire le bloc de la selection multiple) ; entrer (double-clic) : zoom dans
+// le bloc.
 const emit = defineEmits(['survol', 'choisir', 'entrer', 'taille']);
 
 const boite = ref(null);
@@ -141,7 +143,7 @@ function quitter() {
 
 function cliquer(ev) {
   const i = blocSous(ev);
-  const ajouter = ev.shiftKey || ev.metaKey;
+  const ajouter = ajout(ev);
   // Maj+clic hors des blocs : la selection multiple reste.
   if (i < 0 && ajouter) return;
   emit('choisir', i >= 0 ? blocs[i].noeud : null, ajouter);
@@ -183,25 +185,30 @@ watch(() => [props.choisi, props.choisis], dessiner);
 </script>
 
 <template>
-  <div ref="boite" class="boite">
-    <canvas ref="toile" aria-hidden="true" :style="{ cursor: curseur }" @mousemove="bouger" @mouseleave="quitter" @mousedown="($event.shiftKey || $event.metaKey) && $event.preventDefault()" @click="cliquer" @dblclick="doubleCliquer" />
-    <div v-if="bulle" class="bulle" aria-hidden="true"
-      :style="{ left: bulle.x + 'px', top: bulle.y + 'px', transform: 'translate(' + (bulle.gauche ? 'calc(-100% - 12px)' : '12px') + ',' + (bulle.haut ? 'calc(-100% - 12px)' : '12px') + ')' }">
-      <span class="bulle-nom">{{ libelleValeur(niveau.axe, bulle.noeud) }}</span>
-      <span class="mono bulle-valeurs">{{ fmtTaille(bulle.noeud.taille) }} · {{ bulle.noeud.message ? dateCourte(bulle.noeud.date) : t('carte.nbMessages', { n: fmtNombre(bulle.noeud.nombre) }) }}</span>
+  <div class="cadre-carte">
+    <div ref="boite" class="boite">
+      <canvas ref="toile" aria-hidden="true" :style="{ cursor: curseur }" @mousemove="bouger" @mouseleave="quitter" @mousedown="ajout($event) && $event.preventDefault()" @click="cliquer" @dblclick="doubleCliquer" />
+      <div v-if="bulle" class="bulle" aria-hidden="true"
+        :style="{ left: bulle.x + 'px', top: bulle.y + 'px', transform: 'translate(' + (bulle.gauche ? 'calc(-100% - 12px)' : '12px') + ',' + (bulle.haut ? 'calc(-100% - 12px)' : '12px') + ')' }">
+        <span class="bulle-nom">{{ libelleValeur(niveau.axe, bulle.noeud) }}</span>
+        <span class="mono bulle-valeurs">{{ fmtTaille(bulle.noeud.taille) }} · {{ bulle.noeud.message ? dateCourte(bulle.noeud.date) : t('carte.nbMessages', { n: fmtNombre(bulle.noeud.nombre) }) }}</span>
+      </div>
+      <ul class="sr-only" :aria-label="t('carte.blocs')">
+        <li v-for="n in noeuds" :key="n.cle">
+          <button type="button" :aria-pressed="n.cle === choisi || choisis.includes(n.cle)" @click="emit('choisir', n, ajout($event))" @keydown.enter.prevent="emit('entrer', n)">
+            {{ libelleValeur(niveau.axe, n) }}, {{ fmtTaille(n.taille) }}, {{ t('carte.nbMessages', { n: fmtNombre(n.nombre) }) }}
+          </button>
+        </li>
+      </ul>
     </div>
-    <ul class="sr-only" :aria-label="t('carte.blocs')">
-      <li v-for="n in noeuds" :key="n.cle">
-        <button type="button" :aria-pressed="n.cle === choisi || choisis.includes(n.cle)" @click="emit('choisir', n, $event.shiftKey || $event.metaKey)" @keydown.enter.prevent="emit('entrer', n)">
-          {{ libelleValeur(niveau.axe, n) }}, {{ fmtTaille(n.taille) }}, {{ t('carte.nbMessages', { n: fmtNombre(n.nombre) }) }}
-        </button>
-      </li>
-    </ul>
+    <p class="aide">{{ t('carte.aide', { cmd: nomCommande }) }}</p>
   </div>
 </template>
 
 <style scoped>
-.boite { position: relative; width: 100%; height: 100%; min-height: 320px; }
+.cadre-carte { height: 100%; display: flex; flex-direction: column; gap: 8px; }
+.boite { position: relative; flex: 1 1 auto; min-height: 320px; }
+.aide { margin: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .bulle { position: absolute; z-index: 2; pointer-events: none; max-width: 280px; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 8px; background: var(--carte); color: var(--txt); box-shadow: inset 0 0 0 1px var(--trait), 0 8px 24px rgba(0, 0, 0, 0.12); }
 .bulle-nom { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }

@@ -20,6 +20,7 @@ import { libelleValeur, regrouper, valeurMetrique } from '../axes.js';
 import { couleurBloc } from '../couleurs.js';
 import { t } from '../i18n.js';
 import { fmtDate, fmtNombre, fmtTaille } from '../format.js';
+import { commande } from '../clavier.js';
 
 const props = defineProps({ etat: { type: Object, required: true }, compte: { type: Object, required: true } });
 const emit = defineEmits(['choisir', 'ajouter', 'synchroniser', 'recharger']);
@@ -113,6 +114,10 @@ function selectionner(n, ajouter = false) {
 // simple, Echap, changement de niveau) la ramene au seul bloc choisi.
 const selection = ref([]);
 const clesSelection = computed(() => (selection.value.length > 1 ? selection.value.map((e) => e.cle) : []));
+// Cumul de la selection multiple, pour le panneau (null pour un seul bloc).
+const cumulSelection = computed(() => (selection.value.length > 1
+  ? selection.value.reduce((c, e) => ({ blocs: c.blocs + 1, nombre: c.nombre + (e.nombre || 0), taille: c.taille + (e.taille || 0) }), { blocs: 0, nombre: 0, taille: 0 })
+  : null));
 watch(choix, (c) => {
   if (c && selection.value.includes(c)) return;
   selection.value = c && estEnvoyable(c) ? [c] : [];
@@ -358,12 +363,13 @@ function remonter(i) {
   charger();
 }
 
-// Cmd+Suppr (Cmd+retour arriere) : envoie au Purgatoire la selection (blocs
-// de la carte, ou lignes cochees de la liste, sinon le message choisi). Sans
-// selection, rien ne part : le niveau entier ne s'envoie qu'au bouton.
+// Cmd+Suppr (Cmd+retour arriere ; Ctrl hors Mac, voir clavier.js) : envoie
+// au Purgatoire la selection (blocs de la carte, ou lignes cochees de la
+// liste, sinon le message choisi). Sans selection, rien ne part : le niveau
+// entier ne s'envoie qu'au bouton.
 const refListe = ref(null);
 function raccourciEnvoi(ev) {
-  if (!ev.metaKey || (ev.key !== 'Backspace' && ev.key !== 'Delete')) return false;
+  if (!commande(ev) || (ev.key !== 'Backspace' && ev.key !== 'Delete')) return false;
   const cible = ev.target;
   if (cible && (cible.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName))) return false;
   ev.preventDefault();
@@ -588,7 +594,7 @@ const part = computed(() => {
     </main>
     <BilanPurgatoire v-if="revue" v-show="detailVisible" id="detail" :etat="etatPurgatoire" :avancement="corbeille" @vider="viderPurgatoire" @corbeille="mettreALaCorbeille" />
     <PanneauDetail v-else v-show="detailVisible" id="detail" :detail="detail" :titre="titreDetail" :sous-titre="sousTitreDetail" :part="part"
-      :adresse="compte.adresse" :teinte="teinteDetail" :envoyable="envoyable" :nb-blocs="selection.length" @envoyer="envoyerChoix" />
+      :adresse="compte.adresse" :teinte="teinteDetail" :envoyable="envoyable" :cumul="cumulSelection" @envoyer="envoyerChoix" />
   </div>
 </template>
 

@@ -206,8 +206,8 @@ function personne(l) {
 }
 const largeurBarre = (taille) => Math.max(4, (taille / tailleMax.value) * 100) + '%';
 
-// Raccourci Cmd+Suppr : envoie (ou retire, en revue) les lignes cochees.
-// Renvoie faux s'il n'y en a aucune.
+// Raccourci Cmd+Suppr (Ctrl hors Mac) : envoie les lignes cochees au
+// Purgatoire (jamais appele en revue). Renvoie faux s'il n'y en a aucune.
 function envoyerCoches() {
   if (!coches.value.size) return false;
   agirSelection();
