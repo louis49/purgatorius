@@ -31,9 +31,10 @@ Deux usages, une seule vue, par bascule de la métrique de surface :
 ## Principes
 
 - Accès à Gmail par IMAP, avec un mot de passe d'application (il demande la
-  validation en deux étapes du compte Google). Il est rangé dans le trousseau
-  du système ; sous Linux sans trousseau, dans un fichier lisible par vous
-  seul. Aucun serveur tiers, aucune donnée ne quitte l'ordinateur en dehors
+  validation en deux étapes du compte Google). Il est rangé dans le coffre du
+  système (Trousseau sous macOS, Gestionnaire d'identification sous Windows,
+  Secret Service sous Linux) ; sous Linux sans coffre disponible, dans un
+  fichier lisible par vous seul. Aucun serveur tiers, aucune donnée ne quitte l'ordinateur en dehors
   des échanges avec Gmail.
 - Cache local SQLite des seules métadonnées (expéditeur, destinataires, objet,
   date, taille, libellés, type et taille des pièces jointes), jamais du corps

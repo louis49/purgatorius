@@ -5,7 +5,7 @@
 //   sinon                         -> compte
 import { computed, onMounted, ref } from 'vue';
 import { Etat, ChoisirCompte } from '../wailsjs/go/app/App';
-import { choisirLangue, langueSysteme, t } from './i18n.js';
+import { choisirLangue, choisirSysteme, langueSysteme, t } from './i18n.js';
 import Accueil from './ecrans/Accueil.vue';
 import Profil from './ecrans/Profil.vue';
 import Synchro from './ecrans/Synchro.vue';
@@ -17,6 +17,7 @@ const compteActif = computed(() => etat.value?.comptes.find((c) => c.id === etat
 
 async function recharger() {
   etat.value = await Etat();
+  choisirSysteme(etat.value.systeme);
   if (!etat.value.langue) choisirLangue(langueSysteme());
   else choisirLangue(etat.value.langue);
 }

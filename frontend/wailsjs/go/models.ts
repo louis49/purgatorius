@@ -28,6 +28,7 @@ export namespace app {
 	    langue: string;
 	    version: string;
 	    coffreRepli: boolean;
+	    systeme: string;
 	    erreur: string;
 	
 	    static createFrom(source: any = {}) {
@@ -41,6 +42,7 @@ export namespace app {
 	        this.langue = source["langue"];
 	        this.version = source["version"];
 	        this.coffreRepli = source["coffreRepli"];
+	        this.systeme = source["systeme"];
 	        this.erreur = source["erreur"];
 	    }
 	

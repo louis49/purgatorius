@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/louis49/purgatorius/internal/comptes"
@@ -10,7 +11,7 @@ import (
 
 func TestCycleDeVieCompte(t *testing.T) {
 	a := NewApp()
-	if e := a.Etat(); len(e.Comptes) != 0 || e.Actif != "" || e.Erreur != "" {
+	if e := a.Etat(); len(e.Comptes) != 0 || e.Actif != "" || e.Erreur != "" || e.Systeme != runtime.GOOS {
 		t.Fatalf("etat initial : %+v", e)
 	}
 	if _, err := a.AjouterCompte(NouveauCompte{Adresse: "pas une adresse", MotDePasse: "x"}); err == nil {

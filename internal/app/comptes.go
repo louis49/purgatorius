@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type EtatApp struct {
 	Langue      string      `json:"langue"`
 	Version     string      `json:"version"`
 	CoffreRepli bool        `json:"coffreRepli"` // Linux sans coffre : secrets en fichier 0600
+	Systeme     string      `json:"systeme"`     // runtime.GOOS : nomme le coffre dans les textes
 	Erreur      string      `json:"erreur"`      // registre illisible, par exemple
 }
 
@@ -44,7 +46,7 @@ func vue(c comptes.Compte) CompteVue {
 
 // Etat renvoie les comptes, le compte actif et la langue.
 func (a *App) Etat() EtatApp {
-	e := EtatApp{Version: a.version, Comptes: []CompteVue{}, CoffreRepli: secrets.Repli()}
+	e := EtatApp{Version: a.version, Comptes: []CompteVue{}, CoffreRepli: secrets.Repli(), Systeme: runtime.GOOS}
 	r, err := comptes.Lire()
 	if err != nil {
 		e.Erreur = err.Error()
