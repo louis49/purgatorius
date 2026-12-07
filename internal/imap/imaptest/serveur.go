@@ -58,7 +58,13 @@ type Boite struct {
 	// CoupureMoveApres : coupe la connexion au n-ieme UID MOVE (1 = le
 	// premier), sans rien deplacer ; 0 : jamais.
 	CoupureMoveApres int
-	moves            int
+	// RefusMove : UID dont la presence dans un UID MOVE le fait refuser en
+	// entier (NO, rien n'est deplace), comme le « System Error » de Gmail.
+	RefusMove map[uint32]bool
+	// RefusMovePassagers : nombre de UID MOVE refuses (NO) avant que le
+	// serveur ne les accepte de nouveau ; simule un refus passager.
+	RefusMovePassagers int
+	moves              int
 
 	fetchs    int
 	commandes []string
@@ -242,6 +248,15 @@ func (b *Boite) repondre(tag, cmd string) (string, bool) {
 			return tag + " NO [TRYCREATE] dossier inconnu\r\n", false
 		}
 		voulus := ensemble(m[1])
+		if b.RefusMovePassagers > 0 {
+			b.RefusMovePassagers--
+			return tag + " NO System Error (Failure)\r\n", false
+		}
+		for _, x := range b.Messages {
+			if voulus(x.UID) && b.RefusMove[x.UID] {
+				return tag + " NO System Error (Failure)\r\n", false
+			}
+		}
 		var s strings.Builder
 		reste := b.Messages[:0]
 		retires := 0

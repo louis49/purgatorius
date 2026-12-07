@@ -85,6 +85,7 @@ export namespace app {
 	    taille: number;
 	    absents: number;
 	    ambigus: number;
+	    refuses: number;
 	    code: string;
 	    detail: string;
 	
@@ -98,6 +99,7 @@ export namespace app {
 	        this.taille = source["taille"];
 	        this.absents = source["absents"];
 	        this.ambigus = source["ambigus"];
+	        this.refuses = source["refuses"];
 	        this.code = source["code"];
 	        this.detail = source["detail"];
 	    }

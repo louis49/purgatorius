@@ -7,6 +7,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/louis49/purgatorius/internal/cache"
 	"github.com/louis49/purgatorius/internal/imap"
@@ -22,6 +23,12 @@ import (
 // lots ; chaque lot deplace sort aussitot du cache et du Purgatoire, si bien
 // qu'une interruption laisse un etat coherent et qu'une relance reprend ce qui
 // reste. Dans Gmail, la corbeille garde les messages 30 jours.
+//
+// Un lot refuse par le serveur (NO, par exemple « System Error (Failure) »
+// chez Gmail) est rejoue une fois apres une pause, puis coupe en deux jusqu'au
+// message seul (voir deplacer) : les messages refuses un par un restent au
+// Purgatoire (BilanCorbeille.Refuses), les autres partent. Un lot dont aucun
+// message ne passe arrete tout : le refus n'est alors pas lie a un message.
 
 var (
 	// ErrCorbeilleAbsente : pas de dossier special-use \Trash en IMAP.
@@ -36,7 +43,11 @@ var (
 
 // lotCorbeille : messages par commande (FETCH de verification, MOVE).
 // Variable pour les tests.
-var lotCorbeille = 500
+var lotCorbeille = 100
+
+// pauseRefus : attente avant de rejouer un lot refuse par le serveur.
+// Variable pour les tests.
+var pauseRefus = 2 * time.Second
 
 // BilanCorbeille : issue d'une mise a la corbeille.
 type BilanCorbeille struct {
@@ -44,6 +55,90 @@ type BilanCorbeille struct {
 	Taille   int64 // leur taille
 	Absents  int   // deja hors de « Tous les messages » : retires du Purgatoire
 	Ambigus  int   // X-GM-MSGID porte par plusieurs UID : laisses au Purgatoire
+	Refuses  int   // refuses par le serveur, meme seuls : laisses au Purgatoire
+}
+
+// sur : un message du Purgatoire et son UID verifie dans la session.
+type sur struct {
+	uid   uint32
+	cible cache.Cible
+}
+
+// refusServeur : err est un refus du serveur (NO), apres lequel la session
+// reste utilisable. Une erreur reseau ou un BAD (commande mal formee) n'en est
+// pas un.
+func refusServeur(err error) (*imap.ErreurServeur, bool) {
+	var es *imap.ErreurServeur
+	if errors.As(err, &es) && es.Statut == "NO" {
+		return es, true
+	}
+	return nil, false
+}
+
+// deplacement : la mise a la corbeille des lots d'une session. fait recoit
+// chaque morceau deplace (a sortir du cache aussitot) ; refuses accumule les
+// messages refuses seuls, dernier le dernier refus du serveur.
+type deplacement struct {
+	ctx     context.Context
+	cli     *imap.Client
+	vers    string
+	fait    func([]sur) error
+	refuses []sur
+	dernier *imap.ErreurServeur
+}
+
+// lot met part a la corbeille par UID MOVE. Sur un refus du serveur : si
+// rejouer, le meme lot est rejoue apres pauseRefus ; s'il est encore refuse,
+// il est coupe en deux, chaque moitie traitee sans pause, jusqu'au message
+// seul, ajoute alors a refuses. Toute autre erreur arrete tout.
+//
+// Gmail ignore les UID deja partis : rejouer un lot en partie deplace avant
+// le refus est sans danger. Un message ainsi parti, puis refuse seul, reste
+// au Purgatoire jusqu'a la synchro suivante, qui l'en retire.
+func (d *deplacement) lot(part []sur, rejouer bool) error {
+	uids := make([]uint32, len(part))
+	for k, x := range part {
+		uids[k] = x.uid
+	}
+	essayer := func() (bool, error) {
+		err := d.cli.Deplacer(imap.Ensemble(uids), d.vers)
+		if err == nil {
+			return true, d.fait(part)
+		}
+		es, ok := refusServeur(err)
+		if !ok {
+			return false, err
+		}
+		d.dernier = es
+		return false, nil
+	}
+	if ok, err := essayer(); ok || err != nil {
+		return err
+	}
+	if rejouer {
+		log.Printf("corbeille : lot de %d refuse par le serveur (%s), nouvel essai", len(part), d.dernier.Texte)
+		select {
+		case <-d.ctx.Done():
+			return d.ctx.Err()
+		case <-time.After(pauseRefus):
+		}
+		if ok, err := essayer(); ok || err != nil {
+			return err
+		}
+		log.Printf("corbeille : lot de %d refuse de nouveau (%s), decoupe", len(part), d.dernier.Texte)
+	}
+	if len(part) == 1 {
+		d.refuses = append(d.refuses, part[0])
+		return nil
+	}
+	if err := d.ctx.Err(); err != nil {
+		return err
+	}
+	m := len(part) / 2
+	if err := d.lot(part[:m], false); err != nil {
+		return err
+	}
+	return d.lot(part[m:], false)
 }
 
 // MettreALaCorbeille met a la corbeille de Gmail les messages du Purgatoire.
@@ -117,10 +212,6 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 	}
 
 	// Verification des candidats dans la session.
-	type sur struct {
-		uid   uint32
-		cible cache.Cible
-	}
 	var surs []sur
 	var aChercher []cache.Cible
 	for i := 0; i < len(cibles); i += lotCorbeille {
@@ -163,40 +254,67 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 		b.Absents = len(absents)
 	}
 
-	// Deplacement, lot par lot ; chaque lot deplace sort du cache.
+	// Deplacement, lot par lot ; chaque morceau deplace sort du cache.
 	slices.SortFunc(surs, func(x, y sur) int { return int(int64(x.uid) - int64(y.uid)) })
 	total := len(surs)
 	if rappel != nil {
 		rappel(0, total)
 	}
+	faits := 0 // deplaces ou refuses : l'avancement
+	fait := func(morceau []sur) error {
+		gms := make([]uint64, len(morceau))
+		var taille int64
+		for k, x := range morceau {
+			gms[k] = x.cible.GmMsgID
+			taille += x.cible.Taille
+		}
+		if err := c.SortirDeLaBoite(gms); err != nil {
+			// Deplaces chez Gmail mais encore en cache : la prochaine synchro
+			// les retirera (ils ne sont plus dans « Tous les messages »).
+			return err
+		}
+		b.Deplaces += len(morceau)
+		b.Taille += taille
+		faits += len(morceau)
+		if rappel != nil {
+			rappel(faits, total)
+		}
+		return nil
+	}
+	d := &deplacement{ctx: ctx, cli: cli, vers: corbeille, fait: fait}
 	for i := 0; i < total; i += lotCorbeille {
 		if err := ctx.Err(); err != nil {
 			return b, err
 		}
 		part := surs[i:min(i+lotCorbeille, total)]
-		uids := make([]uint32, len(part))
-		gms := make([]uint64, len(part))
-		var taille int64
-		for k, x := range part {
-			uids[k], gms[k] = x.uid, x.cible.GmMsgID
-			taille += x.cible.Taille
-		}
-		if err := cli.Deplacer(imap.Ensemble(uids), corbeille); err != nil {
+		refusesAvant := len(d.refuses)
+		err := d.lot(part, true)
+		nouveaux := len(d.refuses) - refusesAvant
+		if err != nil {
+			b.Refuses = len(d.refuses)
 			return echec(fmt.Errorf("mise a la corbeille : %w", err))
 		}
-		if err := c.SortirDeLaBoite(gms); err != nil {
-			// Deplaces chez Gmail mais encore en cache : la prochaine synchro
-			// les retirera (ils ne sont plus dans « Tous les messages »).
-			return b, err
+		if len(part) > 1 && nouveaux == len(part) {
+			// Rien n'est passe, meme message par message : le refus tient au
+			// serveur ou au compte, pas a un message. Ce lot et les suivants
+			// restent au Purgatoire ; le dernier refus est rendu tel quel.
+			d.refuses = d.refuses[:refusesAvant]
+			b.Refuses = len(d.refuses)
+			return b, fmt.Errorf("mise a la corbeille : %w", d.dernier)
 		}
-		b.Deplaces += len(part)
-		b.Taille += taille
-		if rappel != nil {
-			rappel(b.Deplaces, total)
+		b.Refuses = len(d.refuses)
+		if nouveaux > 0 {
+			faits += nouveaux
+			if rappel != nil {
+				rappel(faits, total)
+			}
 		}
 	}
 	if b.Ambigus > 0 {
 		log.Printf("corbeille : %d messages ambigus laisses au Purgatoire", b.Ambigus)
+	}
+	if b.Refuses > 0 {
+		log.Printf("corbeille : %d messages refuses par le serveur laisses au Purgatoire", b.Refuses)
 	}
 	_ = cli.Deconnecter()
 	return b, nil

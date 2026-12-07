@@ -342,6 +342,7 @@ async function mettreALaCorbeille() {
   if (r.deplaces) morceaux.push(t(r.deplaces > 1 ? 'corbeille.faite' : 'corbeille.faite1', { n: fmtNombre(r.deplaces), taille: fmtTaille(r.taille) }));
   if (r.absents) morceaux.push(t('corbeille.absents', { n: fmtNombre(r.absents) }));
   if (r.ambigus) morceaux.push(t('corbeille.ambigus', { n: fmtNombre(r.ambigus) }));
+  if (r.refuses) morceaux.push(t('corbeille.refuses', { n: fmtNombre(r.refuses) }));
   avis.value = morceaux.join(' ');
   if (r.code) {
     const message = r.code === 'autre' ? t('erreur.autre', { detail: r.detail }) : t('erreur.' + r.code);

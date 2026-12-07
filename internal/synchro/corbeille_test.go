@@ -169,3 +169,116 @@ func TestCorbeilleInterrompueReprend(t *testing.T) {
 		t.Fatalf("dans la corbeille : %v", got)
 	}
 }
+
+// sansPause : les lots refuses sont rejoues sans attendre.
+func sansPause(t *testing.T) {
+	t.Helper()
+	avant := pauseRefus
+	pauseRefus = 0
+	t.Cleanup(func() { pauseRefus = avant })
+}
+
+// Un refus passager du serveur : le lot est rejoue une fois, tel quel, et
+// passe ; rien n'est refuse.
+func TestCorbeilleRejoueUnRefusPassager(t *testing.T) {
+	sansPause(t)
+	b, c := synchronise(t, 2, 5)
+	b.RefusMovePassagers = 1
+	bilan, err := corbeille(t, c, b, 2)
+	if err != nil || bilan.Deplaces != 2 || bilan.Refuses != 0 {
+		t.Fatalf("bilan : %+v %v", bilan, err)
+	}
+	if d := deplacements(b); len(d) != 2 || d[0] != d[1] {
+		t.Fatalf("deplacements : %q", d)
+	}
+	if e := etatPurgatoire(t, c); e.Nombre != 0 {
+		t.Fatalf("Purgatoire : %+v", e)
+	}
+}
+
+// Un message refuse par le serveur fait refuser son lot : le lot est coupe
+// en deux jusqu'au message seul. Le message refuse reste au Purgatoire et en
+// cache, les autres partent, sans erreur.
+func TestCorbeilleLaisseLesRefusesAuPurgatoire(t *testing.T) {
+	sansPause(t)
+	b, c := synchronise(t, 2, 3, 5)
+	b.RefusMove = map[uint32]bool{5: true}
+	bilan, err := corbeille(t, c, b, 3)
+	if err != nil || bilan.Deplaces != 2 || bilan.Taille != 5000 || bilan.Refuses != 1 {
+		t.Fatalf("bilan : %+v %v", bilan, err)
+	}
+	if got := uidsDe(b.Corbeille); !slices.Equal(got, []uint32{2, 3}) {
+		t.Fatalf("dans la corbeille : %v", got)
+	}
+	// 2:3,5 refuse deux fois, puis 2 ; 3,5 refuse ; 3 ; 5 refuse.
+	if d := deplacements(b); len(d) != 6 {
+		t.Fatalf("deplacements : %q", d)
+	}
+	if e := etatPurgatoire(t, c); e.Nombre != 1 || e.TotalNombre != 3 {
+		t.Fatalf("Purgatoire : %+v", e)
+	}
+	// Relance : seul le refuse est tente, il l'est encore.
+	bilan, err = corbeille(t, c, b, 1)
+	if err != nil || bilan.Deplaces != 0 || bilan.Refuses != 1 {
+		t.Fatalf("relance : %+v %v", bilan, err)
+	}
+}
+
+// Aucun message d'un lot ne passe, meme seul : le refus ne tient pas a un
+// message. Tout s'arrete sur le texte du serveur, rien n'est compte refuse,
+// le Purgatoire reste entier.
+func TestCorbeilleArreteSiRienNePasse(t *testing.T) {
+	sansPause(t)
+	b, c := synchronise(t, 2, 5)
+	b.RefusMove = map[uint32]bool{2: true, 5: true}
+	bilan, err := corbeille(t, c, b, 2)
+	if err == nil || !strings.Contains(err.Error(), "System Error") {
+		t.Fatalf("erreur : %v", err)
+	}
+	if bilan.Deplaces != 0 || bilan.Refuses != 0 || len(b.Corbeille) != 0 {
+		t.Fatalf("bilan : %+v, corbeille %v", bilan, b.Corbeille)
+	}
+	if e := etatPurgatoire(t, c); e.Nombre != 2 {
+		t.Fatalf("Purgatoire : %+v", e)
+	}
+}
+
+// Les lots suivants partent apres un lot en partie refuse ; un lot d'un seul
+// message refuse est compte refuse, sans arret.
+func TestCorbeilleContinueApresUnRefus(t *testing.T) {
+	sansPause(t)
+	avant := lotCorbeille
+	lotCorbeille = 1
+	defer func() { lotCorbeille = avant }()
+	b, c := synchronise(t, 2, 5, 8)
+	b.RefusMove = map[uint32]bool{2: true}
+	var etapes [][2]int
+	opt := Options{Adresse: "moi@example.invalid", MotDePasse: "x",
+		Connecter: func(context.Context) (*imap.Client, error) { return b.Connecter(t), nil }}
+	bilan, err := MettreALaCorbeille(context.Background(), c, opt, 3, func(f, n int) { etapes = append(etapes, [2]int{f, n}) })
+	if err != nil || bilan.Deplaces != 2 || bilan.Refuses != 1 {
+		t.Fatalf("bilan : %+v %v", bilan, err)
+	}
+	if got := uidsDe(b.Corbeille); !slices.Equal(got, []uint32{5, 8}) {
+		t.Fatalf("dans la corbeille : %v", got)
+	}
+	if fin := etapes[len(etapes)-1]; fin != [2]int{3, 3} {
+		t.Fatalf("avancement : %v", etapes)
+	}
+}
+
+// Une coupure reseau pendant la decoupe d'un lot refuse arrete tout : ce qui
+// est parti est sorti du cache, le reste est au Purgatoire.
+func TestCorbeilleCoupureDansLaDecoupe(t *testing.T) {
+	sansPause(t)
+	b, c := synchronise(t, 2, 3, 5)
+	b.RefusMove = map[uint32]bool{5: true}
+	b.CoupureMoveApres = 4 // 2:3,5 deux fois, 2, puis coupure sur 3,5
+	bilan, err := corbeille(t, c, b, 3)
+	if err == nil || bilan.Deplaces != 1 {
+		t.Fatalf("bilan : %+v %v", bilan, err)
+	}
+	if e := etatPurgatoire(t, c); e.Nombre != 2 {
+		t.Fatalf("Purgatoire : %+v", e)
+	}
+}

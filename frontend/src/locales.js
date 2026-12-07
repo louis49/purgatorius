@@ -64,6 +64,7 @@ export const textes = {
     'corbeille.faite': '{n} messages mis dans la corbeille de Gmail · {taille}. Ils y restent récupérables 30 jours ; le quota baisse quand la corbeille est vidée.',
     'corbeille.absents': "{n} n'étaient déjà plus dans la boîte : retirés du Purgatoire.",
     'corbeille.ambigus': '{n} laissés au Purgatoire : identifiant Gmail ambigu.',
+    'corbeille.refuses': '{n} laissés au Purgatoire : refusés par Gmail, vous pouvez réessayer.',
     'corbeille.ecart': "Le Purgatoire a changé depuis son affichage : rien n'a été envoyé. Le bilan est à jour, vous pouvez recommencer.",
     'corbeille.interrompue': 'Mise à la corbeille interrompue : {message}. Ce qui reste est toujours au Purgatoire.',
 
@@ -301,6 +302,7 @@ export const textes = {
     'corbeille.faite': '{n} messages moved to the Gmail trash · {taille}. They stay recoverable there for 30 days; the quota drops once the trash is emptied.',
     'corbeille.absents': '{n} were already gone from the mailbox: removed from Purgatory.',
     'corbeille.ambigus': '{n} left in Purgatory: ambiguous Gmail identifier.',
+    'corbeille.refuses': '{n} left in Purgatory: refused by Gmail, you can try again.',
     'corbeille.ecart': 'Purgatory changed since it was displayed: nothing was sent. The summary is up to date, you can try again.',
     'corbeille.interrompue': 'Moving to the trash interrupted: {message}. What is left is still in Purgatory.',
 
