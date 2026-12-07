@@ -94,12 +94,30 @@ async function charger() {
   }
 }
 
-// selectionner : un bloc du niveau affiche, un message, ou rien.
-function selectionner(n) {
+// selectionner : un bloc du niveau affiche, un message, ou rien. ajouter
+// (Maj+clic ou Cmd+clic) : le bloc entre dans la selection multiple, ou en
+// sort s'il y etait deja ; le panneau montre le dernier bloc ajoute.
+function selectionner(n, ajouter = false) {
   if (!n) { choix.value = null; return; }
-  if (n.message) { choix.value = n; return; }
-  choix.value = { ...n, demande: { chemin: [...filtres(contexte.chemin), filtreDe(n)], boite: contexte.boite, lecture: contexte.lecture } };
+  const entree = n.message ? n : { ...n, demande: { chemin: [...filtres(contexte.chemin), filtreDe(n)], boite: contexte.boite, lecture: contexte.lecture } };
+  if (!ajouter || !estEnvoyable(entree)) { choix.value = entree; return; }
+  const base = selection.value.length ? selection.value : (choix.value && estEnvoyable(choix.value) ? [choix.value] : []);
+  const reste = base.filter((e) => e.cle !== n.cle);
+  const liste = reste.length < base.length ? reste : [...base, entree];
+  selection.value = liste;
+  choix.value = liste.length ? liste[liste.length - 1] : null;
 }
+
+// Selection multiple (Maj+clic) : entrees choisies, dans l'ordre des clics.
+// Elle suit choix : tout ce qui change choix sans passer par l'ajout (clic
+// simple, Echap, changement de niveau) la ramene au seul bloc choisi.
+const selection = ref([]);
+const clesSelection = computed(() => (selection.value.length > 1 ? selection.value.map((e) => e.cle) : []));
+watch(choix, (c) => {
+  if (c && selection.value.includes(c)) return;
+  selection.value = c && estEnvoyable(c) ? [c] : [];
+});
+function estEnvoyable(e) { return e.message || !(e.autres && !e.exclure?.length); }
 
 function filtreDe(noeud) {
   return noeud.autres
@@ -161,7 +179,7 @@ const enListe = computed(() => niveau.value?.axe === 'message');
 // Envoyable : le bloc ou le message choisi ; sans choix, le niveau affiche
 // (le bloc dans lequel on est entre), sauf a la racine.
 const envoyable = computed(() => {
-  if (choix.value) return choix.value.message || !(choix.value.autres && !choix.value.exclure?.length);
+  if (choix.value) return estEnvoyable(choix.value);
   return !aLaRacine.value && niveau.value?.nombre > 0;
 });
 
@@ -204,6 +222,7 @@ async function envoyerUids(uids) {
 // Envoi du bloc choisi (exactement la demande figee a sa selection) ou, sans
 // choix, du niveau affiche (son contexte, jamais la racine).
 async function envoyerChoix() {
+  if (selection.value.length > 1) { envoyerSelection(); return; }
   const n = choix.value;
   if (!n) {
     if (aLaRacine.value || !niveau.value) return;
@@ -231,6 +250,29 @@ async function envoyerBloc(demande, affiche) {
     envoi.value = lot;
     apresChangement();
   } catch (e) { erreur.value = String(e); }
+}
+
+// Envoi de la selection multiple : chaque bloc avec sa demande figee, les
+// messages en un lot. Les lots partis sont reunis en un seul envoi, annulable
+// d'un coup. Un bloc change depuis son affichage arrete l'envoi (avis).
+async function envoyerSelection() {
+  const entrees = [...selection.value];
+  const total = { uids: [], nombre: 0, taille: 0 };
+  const ajouter = (lot) => { total.uids.push(...(lot.uids || [])); total.nombre += lot.nombre || 0; total.taille += lot.taille || 0; };
+  let ecart = false;
+  try {
+    const uids = entrees.filter((e) => e.message).map((e) => e.uid);
+    if (uids.length) ajouter(await EnvoyerPurgatoire(props.compte.id, uids));
+    for (const e of entrees) {
+      if (e.message || !e.demande) continue;
+      const lot = await EnvoyerBlocPurgatoire(props.compte.id, { ...e.demande, nombre: e.nombre, taille: e.taille });
+      if (lot.ecart) { ecart = true; break; }
+      ajouter(lot);
+    }
+  } catch (e) { erreur.value = String(e); }
+  if (total.nombre) envoi.value = total;
+  apresChangement();
+  if (ecart) avis.value = t('purgatoire.ecart');
 }
 
 async function annulerEnvoi() {
@@ -315,7 +357,23 @@ function remonter(i) {
   charger();
 }
 
+// Cmd+Suppr (Cmd+retour arriere) : envoie au Purgatoire la selection (blocs
+// de la carte, ou lignes cochees de la liste, sinon le message choisi). Sans
+// selection, rien ne part : le niveau entier ne s'envoie qu'au bouton.
+const refListe = ref(null);
+function raccourciEnvoi(ev) {
+  if (!ev.metaKey || (ev.key !== 'Backspace' && ev.key !== 'Delete')) return false;
+  const cible = ev.target;
+  if (cible && (cible.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName))) return false;
+  ev.preventDefault();
+  if (revue.value || corbeille.value) return true;
+  if (enListe.value && refListe.value?.envoyerCoches()) return true;
+  if (choix.value && envoyable.value) envoyerChoix();
+  return true;
+}
+
 function touche(ev) {
+  if (raccourciEnvoi(ev)) return;
   if (ev.key !== 'Escape') return;
   if (revue.value) basculerRevue();
   else if (choix.value) choix.value = null;
@@ -522,14 +580,14 @@ const part = computed(() => {
       <div class="carte">
         <ListeMessages v-if="revue" key="revue" purgatoire :compte-id="compte.id" :chemin="[]"
           :version="versionListe" :envoi="retrait" @retirer="retirerUids" @annuler="annulerRetrait" />
-        <ListeMessages v-else-if="niveau && niveau.axe === 'message'" key="liste" :compte-id="compte.id" :chemin="filtres(chemin)" :boite="boite" :lecture="lecture"
+        <ListeMessages v-else-if="niveau && niveau.axe === 'message'" ref="refListe" key="liste" :compte-id="compte.id" :chemin="filtres(chemin)" :boite="boite" :lecture="lecture"
           :choisi="choix?.uid || 0" :version="versionListe" :envoi="envoi" @choisir="choisirMessage" @envoyer="envoyerUids" @annuler="annulerEnvoi" />
-        <CarteCanvas v-else-if="affiche" :par-rang="chemin.length > 0" :niveau="affiche" :metrique="metrique" :choisi="choix?.cle || ''" @choisir="selectionner" @entrer="entrer" @taille="aire = $event" />
+        <CarteCanvas v-else-if="affiche" :par-rang="chemin.length > 0" :niveau="affiche" :metrique="metrique" :choisi="choix?.cle || ''" :choisis="clesSelection" @choisir="selectionner" @entrer="entrer" @taille="aire = $event" />
       </div>
     </main>
     <BilanPurgatoire v-if="revue" v-show="detailVisible" id="detail" :etat="etatPurgatoire" :avancement="corbeille" @vider="viderPurgatoire" @corbeille="mettreALaCorbeille" />
     <PanneauDetail v-else v-show="detailVisible" id="detail" :detail="detail" :titre="titreDetail" :sous-titre="sousTitreDetail" :part="part"
-      :adresse="compte.adresse" :teinte="teinteDetail" :envoyable="envoyable" @envoyer="envoyerChoix" />
+      :adresse="compte.adresse" :teinte="teinteDetail" :envoyable="envoyable" :nb-blocs="selection.length" @envoyer="envoyerChoix" />
   </div>
 </template>
 

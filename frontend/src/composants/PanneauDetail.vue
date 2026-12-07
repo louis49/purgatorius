@@ -15,6 +15,7 @@ const props = defineProps({
   part: { type: Number, default: 0 }, // part du total du niveau parent (0 : non affichee)
   adresse: { type: String, default: '' },
   envoyable: { type: Boolean, default: false }, // envoi au Purgatoire possible (bloc ou message choisi, ou niveau hors racine)
+  nbBlocs: { type: Number, default: 0 }, // blocs de la selection multiple (au-dela d'un : le bouton les envoie tous)
   teinte: { type: String, default: '' }, // couleur du bloc decrit (graphiques seulement ; textes et boutons gardent l'accent)
 });
 const emit = defineEmits(['envoyer']);
@@ -114,7 +115,7 @@ function ouvrirDansGmail() {
         </ol>
       </section>
       <button v-if="envoyable" type="button" class="btn btn-principal envoyer" @click="emit('envoyer')">
-        <IconePurgatoire />{{ t('purgatoire.envoyer') }}
+        <IconePurgatoire />{{ nbBlocs > 1 ? t('purgatoire.envoyerBlocs', { n: fmtNombre(nbBlocs) }) : t('purgatoire.envoyer') }}
       </button>
     </template>
   </aside>

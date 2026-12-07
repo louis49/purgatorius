@@ -206,7 +206,15 @@ function personne(l) {
 }
 const largeurBarre = (taille) => Math.max(4, (taille / tailleMax.value) * 100) + '%';
 
-defineExpose({ effacer });
+// Raccourci Cmd+Suppr : envoie (ou retire, en revue) les lignes cochees.
+// Renvoie faux s'il n'y en a aucune.
+function envoyerCoches() {
+  if (!coches.value.size) return false;
+  agirSelection();
+  return true;
+}
+
+defineExpose({ effacer, envoyerCoches });
 </script>
 
 <template>
