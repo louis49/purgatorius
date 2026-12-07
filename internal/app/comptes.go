@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -109,9 +110,21 @@ func (a *App) ChangerMotDePasse(id, motDePasse string) ResultatTest {
 		return ResultatTest{Code: synchro.ErreurAutre, Detail: err.Error()}
 	}
 	if err := secrets.Ecrire(secrets.Cle{ID: id, Adresse: c.Adresse}, mdp); err != nil {
+		journaliserCoffre(id, err)
 		return ResultatTest{Code: "coffre", Detail: err.Error()}
 	}
 	return res
+}
+
+// journaliserCoffre note un refus du coffre du systeme, avec son diagnostic
+// (voir secrets.Diagnostic) : l'erreur n'est sinon visible que dans
+// l'interface. Ni adresse ni secret : l'identifiant du compte seulement.
+func journaliserCoffre(id string, err error) {
+	if d := secrets.Diagnostic(); d != "" {
+		log.Printf("compte %s : mot de passe refuse par le coffre du systeme : %v (%s)", id, err, d)
+		return
+	}
+	log.Printf("compte %s : mot de passe refuse par le coffre du systeme : %v", id, err)
 }
 
 // NouveauCompte : saisie du formulaire de creation de profil.
@@ -142,6 +155,7 @@ func (a *App) AjouterCompte(n NouveauCompte) (CompteVue, error) {
 	}
 	id := comptes.ID(adresse)
 	if err := secrets.Ecrire(secrets.Cle{ID: id, Adresse: adresse}, mdp); err != nil {
+		journaliserCoffre(id, err)
 		return CompteVue{}, fmt.Errorf("coffre du systeme : %w", err)
 	}
 	var cv CompteVue
