@@ -3,6 +3,7 @@ package synchro
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -252,18 +253,21 @@ func TestCorbeilleContinueApresUnRefus(t *testing.T) {
 	defer func() { lotCorbeille = avant }()
 	b, c := synchronise(t, 2, 5, 8)
 	b.RefusMove = map[uint32]bool{2: true}
-	var etapes [][2]int
+	var etapes []string
 	opt := Options{Adresse: "moi@example.invalid", MotDePasse: "x",
 		Connecter: func(context.Context) (*imap.Client, error) { return b.Connecter(t), nil }}
-	bilan, err := MettreALaCorbeille(context.Background(), c, opt, 3, func(f, n int) { etapes = append(etapes, [2]int{f, n}) })
+	bilan, err := MettreALaCorbeille(context.Background(), c, opt, 3, func(e string, f, n int) { etapes = append(etapes, fmt.Sprintf("%s %d/%d", e, f, n)) })
 	if err != nil || bilan.Deplaces != 2 || bilan.Refuses != 1 {
 		t.Fatalf("bilan : %+v %v", bilan, err)
 	}
 	if got := uidsDe(b.Corbeille); !slices.Equal(got, []uint32{5, 8}) {
 		t.Fatalf("dans la corbeille : %v", got)
 	}
-	if fin := etapes[len(etapes)-1]; fin != [2]int{3, 3} {
-		t.Fatalf("avancement : %v", etapes)
+	// Verification d'abord (lots de 1), puis deplacement jusqu'au total.
+	attendues := []string{"verification 0/3", "verification 1/3", "verification 2/3", "verification 3/3",
+		"deplacement 0/3", "deplacement 1/3", "deplacement 2/3", "deplacement 3/3"}
+	if !slices.Equal(etapes, attendues) {
+		t.Fatalf("avancement : %q", etapes)
 	}
 }
 

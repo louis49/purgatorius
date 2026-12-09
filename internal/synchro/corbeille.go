@@ -41,6 +41,16 @@ var (
 	ErrNumerotation = errors.New("numerotation de la boite changee depuis la derniere synchro")
 )
 
+// Etapes d'une mise a la corbeille, transmises avec l'avancement.
+const (
+	// CorbeilleVerification : chaque message est verifie aupres de Gmail ;
+	// faits compte les messages verifies.
+	CorbeilleVerification = "verification"
+	// CorbeilleDeplacement : les messages partent a la corbeille ; faits
+	// compte les messages deplaces ou refuses.
+	CorbeilleDeplacement = "deplacement"
+)
+
 // lotCorbeille : messages par commande (FETCH de verification, MOVE).
 // Variable pour les tests.
 var lotCorbeille = 100
@@ -143,9 +153,15 @@ func (d *deplacement) lot(part []sur, rejouer bool) error {
 
 // MettreALaCorbeille met a la corbeille de Gmail les messages du Purgatoire.
 // attendu : nombre affiche par la revue (0 : pas de controle). rappel (peut
-// etre nil) recoit l'avancement (deplaces, total).
-func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attendu int, rappel func(faits, total int)) (BilanCorbeille, error) {
+// etre nil) recoit l'avancement : l'etape (CorbeilleVerification puis
+// CorbeilleDeplacement), les messages faits et le total de l'etape.
+func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attendu int, rappel func(etape string, faits, total int)) (BilanCorbeille, error) {
 	var b BilanCorbeille
+	signaler := func(etape string, faits, total int) {
+		if rappel != nil {
+			rappel(etape, faits, total)
+		}
+	}
 	echec := func(err error) (BilanCorbeille, error) {
 		if ctx.Err() != nil {
 			return b, ctx.Err()
@@ -162,6 +178,12 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 	if len(cibles) == 0 {
 		return b, nil
 	}
+	// Journal : chaque phase et chaque lot, avec leur duree (ni UID ni
+	// identifiant de message), pour suivre une longue mise a la corbeille.
+	debut := time.Now()
+	depuis := func(t time.Time) time.Duration { return time.Since(t).Round(time.Millisecond) }
+	log.Printf("corbeille : %d messages a envoyer", len(cibles))
+	signaler(CorbeilleVerification, 0, len(cibles))
 	validiteCache, err := c.Meta("uidvalidity")
 	if err != nil {
 		return b, err
@@ -173,14 +195,19 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 	if opt.Connecter == nil {
 		opt.Connecter = func(ctx context.Context) (*imap.Client, error) { return imap.Connecter(ctx, opt.Hote) }
 	}
+	t := time.Now()
 	cli, err := opt.Connecter(ctx)
 	if err != nil {
 		return echec(err)
 	}
 	defer cli.Fermer()
+	dConnexion := depuis(t)
+	t = time.Now()
 	if err := cli.Authentifier(opt.Adresse, opt.MotDePasse); err != nil {
 		return echec(err)
 	}
+	dAuth := depuis(t)
+	t = time.Now()
 	if !cli.Capacite("MOVE") || !cli.Capacite("X-GM-EXT-1") {
 		return b, errors.New("le serveur n'annonce pas MOVE et X-GM-EXT-1")
 	}
@@ -210,8 +237,10 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 	if validiteCache == "" || validiteCache != strconv.FormatUint(uint64(etat.UIDValidity), 10) {
 		return b, ErrNumerotation
 	}
+	log.Printf("corbeille : session ouverte (connexion %v, authentification %v, dossiers et selection %v)", dConnexion, dAuth, depuis(t))
 
 	// Verification des candidats dans la session.
+	t = time.Now()
 	var surs []sur
 	var aChercher []cache.Cible
 	for i := 0; i < len(cibles); i += lotCorbeille {
@@ -231,9 +260,14 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 				aChercher = append(aChercher, x)
 			}
 		}
+		// Les messages a rechercher un par un ne sont verifies qu'ensuite.
+		signaler(CorbeilleVerification, len(surs), len(cibles))
 	}
+	log.Printf("corbeille : verification de %d messages en %v (%d commandes) : %d confirmes, %d a rechercher un par un",
+		len(cibles), depuis(t), (len(cibles)+lotCorbeille-1)/lotCorbeille, len(surs), len(aChercher))
+	t = time.Now()
 	var absents []uint64
-	for _, x := range aChercher {
+	for k, x := range aChercher {
 		uids, err := cli.ChercherGmMsgID(x.GmMsgID)
 		if err != nil {
 			return echec(err)
@@ -246,6 +280,7 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 		default:
 			b.Ambigus++
 		}
+		signaler(CorbeilleVerification, len(cibles)-len(aChercher)+k+1, len(cibles))
 	}
 	if len(absents) > 0 {
 		if err := c.SortirDeLaBoite(absents); err != nil {
@@ -253,15 +288,19 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 		}
 		b.Absents = len(absents)
 	}
+	if len(aChercher) > 0 {
+		log.Printf("corbeille : recherche de %d messages en %v : %d absents, %d ambigus", len(aChercher), depuis(t), len(absents), b.Ambigus)
+	}
 
 	// Deplacement, lot par lot ; chaque morceau deplace sort du cache.
 	slices.SortFunc(surs, func(x, y sur) int { return int(int64(x.uid) - int64(y.uid)) })
 	total := len(surs)
-	if rappel != nil {
-		rappel(0, total)
-	}
-	faits := 0 // deplaces ou refuses : l'avancement
+	signaler(CorbeilleDeplacement, 0, total)
+	faits := 0               // deplaces ou refuses : l'avancement
+	var dCache time.Duration // temps passe dans le cache pendant le lot en cours
 	fait := func(morceau []sur) error {
+		tc := time.Now()
+		defer func() { dCache += time.Since(tc) }()
 		gms := make([]uint64, len(morceau))
 		var taille int64
 		for k, x := range morceau {
@@ -276,9 +315,7 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 		b.Deplaces += len(morceau)
 		b.Taille += taille
 		faits += len(morceau)
-		if rappel != nil {
-			rappel(faits, total)
-		}
+		signaler(CorbeilleDeplacement, faits, total)
 		return nil
 	}
 	d := &deplacement{ctx: ctx, cli: cli, vers: corbeille, fait: fait}
@@ -288,8 +325,12 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 		}
 		part := surs[i:min(i+lotCorbeille, total)]
 		refusesAvant := len(d.refuses)
+		t = time.Now()
+		dCache = 0
 		err := d.lot(part, true)
 		nouveaux := len(d.refuses) - refusesAvant
+		log.Printf("corbeille : lot %d/%d (%d messages) en %v dont cache %v ; %d deplaces, %d refuses en tout ; %v ecoulees",
+			i/lotCorbeille+1, (total+lotCorbeille-1)/lotCorbeille, len(part), depuis(t), dCache.Round(time.Millisecond), b.Deplaces, len(d.refuses), depuis(debut))
 		if err != nil {
 			b.Refuses = len(d.refuses)
 			return echec(fmt.Errorf("mise a la corbeille : %w", err))
@@ -305,9 +346,7 @@ func MettreALaCorbeille(ctx context.Context, c *cache.Cache, opt Options, attend
 		b.Refuses = len(d.refuses)
 		if nouveaux > 0 {
 			faits += nouveaux
-			if rappel != nil {
-				rappel(faits, total)
-			}
+			signaler(CorbeilleDeplacement, faits, total)
 		}
 	}
 	if b.Ambigus > 0 {

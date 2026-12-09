@@ -13,14 +13,39 @@ import (
 // EvCorbeille : avancement d'une mise a la corbeille.
 const EvCorbeille = "corbeille:progression"
 
+// EvCorbeilleFin : fin d'une mise a la corbeille (donnees : FinCorbeille).
+// Un ecran recree pendant l'operation n'a pas lance l'appel : c'est par cet
+// evenement qu'il en recoit l'issue.
+const EvCorbeilleFin = "corbeille:fin"
+
 // errCorbeilleEnCours : une mise a la corbeille du compte est en cours.
 var errCorbeilleEnCours = errors.New("mise a la corbeille en cours")
 
 // ProgressionCorbeille : donnees de EvCorbeille.
 type ProgressionCorbeille struct {
 	Compte string `json:"compte"`
+	Etape  string `json:"etape"` // synchro.CorbeilleVerification puis synchro.CorbeilleDeplacement
 	Faits  int    `json:"faits"`
 	Total  int    `json:"total"`
+}
+
+// FinCorbeille : donnees de EvCorbeilleFin.
+type FinCorbeille struct {
+	Compte   string            `json:"compte"`
+	Resultat ResultatCorbeille `json:"resultat"`
+}
+
+// CorbeilleEnCours renvoie le dernier avancement de la mise a la corbeille
+// en cours du compte, ou une progression vide (Etape "") s'il n'y en a pas.
+// Un ecran recree pendant l'operation (l'utilisateur est alle ailleurs puis
+// revenu) s'en sert pour la reafficher au lieu du bouton.
+func (a *App) CorbeilleEnCours(id string) ProgressionCorbeille {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p := a.corbeilles[id]; p != nil {
+		return *p
+	}
+	return ProgressionCorbeille{}
 }
 
 // ResultatCorbeille : issue d'une mise a la corbeille. Apres une erreur, les
@@ -39,23 +64,31 @@ type ResultatCorbeille struct {
 // compte : les messages que la revue affiche, au nombre de attendu (sinon
 // rien ne part, code « ecart »). La synchro du compte est arretee avant et
 // refusee pendant. Les messages restent 30 jours dans la corbeille de Gmail.
+// Sauf refus immediat (en_cours, compte inconnu), l'issue est aussi emise
+// (EvCorbeilleFin), apres la fin de l'operation.
 func (a *App) MettreALaCorbeille(id string, attendu int) ResultatCorbeille {
 	a.mu.Lock()
 	if err := a.verifierCompte(id); err != nil {
 		a.mu.Unlock()
 		return ResultatCorbeille{Code: synchro.ErreurAutre, Detail: err.Error()}
 	}
-	if a.corbeilles[id] {
+	if a.corbeilles[id] != nil {
 		a.mu.Unlock()
 		return ResultatCorbeille{Code: "en_cours"}
 	}
-	a.corbeilles[id] = true
+	a.corbeilles[id] = &ProgressionCorbeille{Compte: id, Etape: synchro.CorbeilleVerification, Total: attendu}
 	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		delete(a.corbeilles, id)
-		a.mu.Unlock()
-	}()
+	res := a.mettreALaCorbeille(id, attendu)
+	a.mu.Lock()
+	delete(a.corbeilles, id)
+	a.mu.Unlock()
+	a.emettre(EvCorbeilleFin, FinCorbeille{Compte: id, Resultat: res})
+	return res
+}
+
+// mettreALaCorbeille : MettreALaCorbeille, une fois l'operation enregistree
+// dans a.corbeilles (dont chaque avancement met a jour l'entree).
+func (a *App) mettreALaCorbeille(id string, attendu int) ResultatCorbeille {
 
 	if err := a.arreterSynchro(id, 10*time.Second); err != nil {
 		return ResultatCorbeille{Code: synchro.ErreurAutre, Detail: err.Error()}
@@ -80,8 +113,12 @@ func (a *App) MettreALaCorbeille(id string, attendu int) ResultatCorbeille {
 
 	debut := time.Now()
 	opt := synchro.Options{Adresse: c.Adresse, MotDePasse: mdp, Connecter: a.connecterIMAP}
-	b, err := synchro.MettreALaCorbeille(a.contexte(), cc, opt, attendu, func(faits, total int) {
-		a.emettre(EvCorbeille, ProgressionCorbeille{Compte: id, Faits: faits, Total: total})
+	b, err := synchro.MettreALaCorbeille(a.contexte(), cc, opt, attendu, func(etape string, faits, total int) {
+		p := ProgressionCorbeille{Compte: id, Etape: etape, Faits: faits, Total: total}
+		a.mu.Lock()
+		a.corbeilles[id] = &p
+		a.mu.Unlock()
+		a.emettre(EvCorbeille, p)
 	})
 	res := ResultatCorbeille{Deplaces: b.Deplaces, Taille: b.Taille, Absents: b.Absents, Ambigus: b.Ambigus, Refuses: b.Refuses}
 	log.Printf("corbeille %s : %d deplaces, %d deja partis, %d ambigus, %d refuses, en %v", id, b.Deplaces, b.Absents, b.Ambigus, b.Refuses, time.Since(debut).Round(time.Millisecond))

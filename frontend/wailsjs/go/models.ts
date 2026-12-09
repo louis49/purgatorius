@@ -82,6 +82,24 @@ export namespace app {
 	        this.motDePasse = source["motDePasse"];
 	    }
 	}
+	export class ProgressionCorbeille {
+	    compte: string;
+	    etape: string;
+	    faits: number;
+	    total: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProgressionCorbeille(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.compte = source["compte"];
+	        this.etape = source["etape"];
+	        this.faits = source["faits"];
+	        this.total = source["total"];
+	    }
+	}
 	export class ResultatCorbeille {
 	    deplaces: number;
 	    taille: number;

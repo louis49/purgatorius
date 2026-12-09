@@ -84,7 +84,7 @@ func (a *App) LancerSynchro(id string) error {
 	}
 	// Pendant une mise a la corbeille, la synchro attend : elle relirait des
 	// messages en cours de deplacement.
-	if a.corbeilles[id] {
+	if a.corbeilles[id] != nil {
 		a.mu.Unlock()
 		return errCorbeilleEnCours
 	}

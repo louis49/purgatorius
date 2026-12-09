@@ -22,10 +22,10 @@ type App struct {
 	version string
 
 	mu           sync.Mutex
-	synchros     map[string]*enCours     // synchros en cours, par compte
-	lecteurs     map[string]*cache.Cache // connexions de lecture du treemap, par compte
-	suppressions map[string]bool         // comptes en cours de suppression
-	corbeilles   map[string]bool         // comptes en cours de mise a la corbeille
+	synchros     map[string]*enCours              // synchros en cours, par compte
+	lecteurs     map[string]*cache.Cache          // connexions de lecture du treemap, par compte
+	suppressions map[string]bool                  // comptes en cours de suppression
+	corbeilles   map[string]*ProgressionCorbeille // mises a la corbeille en cours, par compte : dernier avancement
 
 	muAvis    sync.Mutex
 	misDeCote map[string]string // Purgatoire mis de cote a l'ouverture, par compte : nom du fichier
@@ -50,7 +50,7 @@ type enCours struct {
 
 // NewApp cree l'App. Le contexte Wails n'est connu qu'au demarrage (startup).
 func NewApp() *App {
-	return &App{version: versionDev, synchros: map[string]*enCours{}, lecteurs: map[string]*cache.Cache{}, suppressions: map[string]bool{}, corbeilles: map[string]bool{},
+	return &App{version: versionDev, synchros: map[string]*enCours{}, lecteurs: map[string]*cache.Cache{}, suppressions: map[string]bool{}, corbeilles: map[string]*ProgressionCorbeille{},
 		misDeCote: map[string]string{}, emettre: func(string, any) {}, supprimerSecret: secrets.Supprimer}
 }
 

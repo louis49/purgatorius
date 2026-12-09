@@ -18,6 +18,10 @@ export function ChoisirCompte(arg1) {
   return window['go']['app']['App']['ChoisirCompte'](arg1);
 }
 
+export function CorbeilleEnCours(arg1) {
+  return window['go']['app']['App']['CorbeilleEnCours'](arg1);
+}
+
 export function DefinirLangue(arg1) {
   return window['go']['app']['App']['DefinirLangue'](arg1);
 }

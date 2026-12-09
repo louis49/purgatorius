@@ -234,7 +234,7 @@ func (a *App) SupprimerCompte(id string) error {
 		a.mu.Unlock()
 		return errSuppression
 	}
-	if a.corbeilles[id] {
+	if a.corbeilles[id] != nil {
 		a.mu.Unlock()
 		return errCorbeilleEnCours
 	}

@@ -9,7 +9,7 @@ import { fmtNombre, fmtTaille } from '../format.js';
 
 const props = defineProps({
   etat: { type: Object, default: null },
-  avancement: { type: Object, default: null }, // { faits, total } pendant la mise a la corbeille
+  avancement: { type: Object, default: null }, // { etape, faits, total } pendant la mise a la corbeille (etape : verification, puis deplacement)
 });
 const emit = defineEmits(['vider', 'corbeille']);
 const confirmer = ref(false);
@@ -50,7 +50,7 @@ const vide = computed(() => e.value.nombre === 0);
     </dl>
     <div class="actions">
       <p v-if="avancement" class="encours" role="status">
-        {{ t('bilan.enCours', { faits: fmtNombre(avancement.faits), total: fmtNombre(avancement.total) }) }}
+        {{ t(avancement.etape === 'verification' ? 'bilan.verification' : 'bilan.enCours', { faits: fmtNombre(avancement.faits), total: fmtNombre(avancement.total) }) }}
         <span class="piste"><span :style="{ width: (avancement.total ? (avancement.faits / avancement.total) * 100 : 0) + '%' }" /></span>
       </p>
       <div v-else-if="confirmer" class="confirmation" role="group" :aria-label="t('bilan.confirmerOui')">

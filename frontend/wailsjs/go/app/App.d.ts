@@ -11,6 +11,8 @@ export function ChangerMotDePasse(arg1:string,arg2:string):Promise<app.ResultatT
 
 export function ChoisirCompte(arg1:string):Promise<void>;
 
+export function CorbeilleEnCours(arg1:string):Promise<app.ProgressionCorbeille>;
+
 export function DefinirLangue(arg1:string):Promise<void>;
 
 export function DetailCarte(arg1:string,arg2:cache.RequeteDetail):Promise<cache.Detail>;

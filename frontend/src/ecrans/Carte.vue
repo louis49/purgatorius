@@ -5,7 +5,7 @@
 // ou fil d'Ariane : remonter. Le bouton Purgatoire ouvre sa revue a la place
 // de la carte (liste des messages du Purgatoire, bilan a droite).
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Carte, DetailCarte, EnvoyerBlocPurgatoire, EnvoyerPurgatoire, EtatPurgatoire, LancerSynchro, MettreALaCorbeille, PurgatoireMisDeCote, RetirerPurgatoire, SynchroEnCours, ViderPurgatoire } from '../../wailsjs/go/app/App';
+import { Carte, CorbeilleEnCours, DetailCarte, EnvoyerBlocPurgatoire, EnvoyerPurgatoire, EtatPurgatoire, LancerSynchro, MettreALaCorbeille, PurgatoireMisDeCote, RetirerPurgatoire, SynchroEnCours, ViderPurgatoire } from '../../wailsjs/go/app/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { synchronises } from '../synchroAuto.js';
 import Logo from '../composants/Logo.vue';
@@ -325,20 +325,40 @@ async function annulerRetrait() {
 // affiche est transmis : un Purgatoire qui a change n'est pas envoye). Les
 // messages partis sortent de la carte ; ce qui reste apres une interruption
 // est toujours au Purgatoire.
-const corbeille = ref(null); // avancement { faits, total } pendant l'operation
+const corbeille = ref(null); // avancement { etape, faits, total } pendant l'operation
 
 async function mettreALaCorbeille() {
   const id = props.compte.id;
   const attendu = etatPurgatoire.value?.nombre || 0;
   if (!attendu || corbeille.value) return;
-  corbeille.value = { faits: 0, total: attendu };
+  corbeille.value = { etape: 'verification', faits: 0, total: attendu };
   avis.value = '';
   retrait.value = null;
   let r = null;
   let echec = '';
   try { r = await MettreALaCorbeille(id, attendu); } catch (e) { echec = String(e); }
+  // Deja lancee (depuis un ecran precedent) : on suit celle-la.
+  if (r?.code === 'en_cours') { reprendreCorbeille(); return; }
+  terminerCorbeille(id, r, echec);
+}
+
+// L'operation continue cote Go si l'ecran est quitte. Un ecran recree (ou
+// un retour sur le compte) reaffiche son avancement ; son issue arrive par
+// l'evenement corbeille:fin, qui double le retour de l'appel.
+async function reprendreCorbeille() {
+  const id = props.compte.id;
+  try {
+    const p = await CorbeilleEnCours(id);
+    if (props.compte.id !== id) return;
+    corbeille.value = p.etape ? { etape: p.etape, faits: p.faits, total: p.total } : null;
+  } catch (_) { /* l'avancement n'est qu'une information */ }
+}
+
+// terminerCorbeille : une seule fois par operation (retour de l'appel ou
+// evenement de fin, le premier arrive), et seulement pour le compte affiche.
+function terminerCorbeille(id, r, echec) {
+  if (props.compte.id !== id || !corbeille.value) return;
   corbeille.value = null;
-  if (props.compte.id !== id) return;
   // Rechargement d'abord : il efface l'erreur affichee, pas celle qui suit.
   apresChangement();
   if (echec) { erreur.value = echec; return; }
@@ -390,7 +410,7 @@ function touche(ev) {
 watch(choix, chargerDetail);
 watch(axes, () => { chemin.value = []; charger(); });
 watch([metrique, boite, lecture], charger);
-watch(() => props.compte.id, () => { chemin.value = []; envoi.value = null; retrait.value = null; avis.value = ''; charger(); chargerPurgatoire(); verifierMisDeCote(); });
+watch(() => props.compte.id, () => { chemin.value = []; envoi.value = null; retrait.value = null; avis.value = ''; corbeille.value = null; charger(); chargerPurgatoire(); verifierMisDeCote(); reprendreCorbeille(); });
 watch(chemin, () => { envoi.value = null; });
 
 // Synchro en arriere-plan (voir synchroAuto.js) : la carte reste affichee,
@@ -442,7 +462,8 @@ function ecouterSynchro() {
   }));
   desabonnements.push(EventsOn('synchro:vidage', (ev) => { if (pourMoi(ev)) emit('recharger'); }));
   desabonnements.push(EventsOn('purgatoire:misdecote', (ev) => { if (pourMoi(ev)) verifierMisDeCote(); }));
-  desabonnements.push(EventsOn('corbeille:progression', (ev) => { if (pourMoi(ev) && corbeille.value) corbeille.value = { faits: ev.faits, total: ev.total }; }));
+  desabonnements.push(EventsOn('corbeille:progression', (ev) => { if (pourMoi(ev) && corbeille.value) corbeille.value = { etape: ev.etape, faits: ev.faits, total: ev.total }; }));
+  desabonnements.push(EventsOn('corbeille:fin', (ev) => { if (pourMoi(ev)) terminerCorbeille(ev.compte, ev.resultat, ''); }));
 }
 
 watch(() => props.compte.id, () => { fond.value = null; synchroAuto(); });
@@ -451,6 +472,7 @@ onMounted(() => {
   charger();
   chargerPurgatoire();
   verifierMisDeCote();
+  reprendreCorbeille();
   window.addEventListener('keydown', touche);
   ecouterSynchro();
   synchroAuto();
